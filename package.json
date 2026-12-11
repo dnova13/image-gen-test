@@ -1,0 +1,14 @@
+{
+  "name": "imagegen",
+  "private": true,
+  "workspaces": [
+    "web",
+    "app"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w app",
+    "build": "npm run build -w app",
+    "test": "npm test -w app",
+    "typecheck": "npm run typecheck -w web && npm run typecheck -w app"
+  }
+}
