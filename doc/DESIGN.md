@@ -253,6 +253,16 @@ imagegen/
 2. 맥: 같은 구성
 3. 리눅스 서버: Anima, SDXL, SDXL + IP-Adapter (서버판 계획을 다시 세울 때)
 
+**첫 측정: 윈도우 노트북** (RTX 5070 Laptop 8GB, RAM 31GB, ComfyUI 0.48.0, 앱에서 생성 버튼부터 결과 표시까지)
+
+| 모델 | 워크플로 | 설정 | 시간 | 결과 |
+|---|---|---|---|---|
+| SDXL 애니 (Animagine XL 4.0) | `fixtures/sdxl-text.json` | 1024×1024, 28 steps | 28초 (모델 로딩 포함) | 프롬프트 반영 좋음 |
+| SDXL + IP-Adapter (PLUS, ViT-H) | `fixtures/sdxl-ipadapter-reference.json` | 1024×1024, 28 steps, weight 0.8 | 31초 | 머리색·눈·옷 색감과 그림체 유지. 배경 지시는 약하게 반영 (기준 이미지 배경을 따라감) |
+| Qwen-Image-Edit 2509 (fp8 + Lightning 4 steps) | `fixtures/qwen-edit-reference.json` | 기준 이미지 크기 (약 1MP), 4 steps | 45초 (모델 로딩 포함) | 얼굴·머리·옷을 거의 그대로 유지하면서 배경과 자세 지시를 잘 반영 |
+
+메모리 부족 오류는 없었다. 최대 VRAM·RAM 사용량과 Anima는 아직 측정하지 않았다.
+
 ## 12. 작업 방식
 
 - 단계별로 구현하고, 각 단계가 실제 ComfyUI에서 동작하는지 확인한 뒤 다음 단계로 간다.
