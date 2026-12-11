@@ -3,7 +3,7 @@
     "class_type": "KSampler",
     "inputs": {
       "seed": 1,
-      "steps": 25,
+      "steps": 28,
       "cfg": 6,
       "sampler_name": "euler_ancestral",
       "scheduler": "normal",
@@ -17,7 +17,7 @@
   },
   "4": {
     "class_type": "CheckpointLoaderSimple",
-    "inputs": { "ckpt_name": "illustriousXL.safetensors" },
+    "inputs": { "ckpt_name": "animagine-xl-4.0.safetensors" },
     "_meta": { "title": "Load Checkpoint" }
   },
   "5": {

@@ -4,12 +4,12 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { GenerateRequest, JobState, WorkflowCheck } from '../../../web/src/api/types'
+import type { GenerateRequest, JobState, WorkflowCheck, WorkflowKind } from '../../../web/src/api/types'
 import { ComfyClient } from './comfy/client'
-import { locateTextTargets, parseWorkflow, WorkflowError } from './comfy/workflow'
+import { locateTargets, parseWorkflow, WorkflowError } from './comfy/workflow'
 import { SettingsStore } from './config'
 import { JobManager } from './jobs'
-import { validateGenerateRequest } from './validate'
+import { REFERENCE_NAME, validateGenerateRequest } from './validate'
 
 const IMAGE_SCHEME = 'imagegen'
 
@@ -23,6 +23,10 @@ const clientId = randomUUID()
 
 const dataDir = (): string => app.getPath('userData')
 const imageDir = (): string => join(dataDir(), 'images')
+const referenceDir = (): string => join(dataDir(), 'references')
+
+const REFERENCE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp'])
+const MAX_REFERENCE_BYTES = 30 * 1024 * 1024
 const settings = new SettingsStore(app.getPath('userData'))
 
 /** 설정의 ComfyUI 주소에 맞는 클라이언트를 돌려준다. 주소가 바뀌면 새로 만든다 */
@@ -65,6 +69,15 @@ const jobs = new JobManager({
     await fs.writeFile(join(imageDir(), name), data)
     return name
   },
+  readReference: async (name) => {
+    const file = resolveReference(name)
+    if (!file) throw new Error('기준 이미지 이름이 올바르지 않습니다.')
+    try {
+      return await fs.readFile(file)
+    } catch {
+      throw new Error('기준 이미지를 찾을 수 없습니다. 다시 넣어 주세요.')
+    }
+  },
   emit: sendJobUpdate,
   timeoutMs: () => settings.get().timeoutSec * 1000
 })
@@ -74,6 +87,25 @@ function resolveImage(fileName: string): string | null {
   const name = basename(fileName)
   if (!name || name !== fileName) return null
   return join(imageDir(), name)
+}
+
+function resolveReference(name: string): string | null {
+  return REFERENCE_NAME.test(name) ? join(referenceDir(), name) : null
+}
+
+/** 기준 이미지를 앱 데이터 폴더에 새 이름으로 저장한다 */
+async function storeReference(data: Buffer, originalName: string): Promise<string> {
+  const ext = extname(originalName).toLowerCase()
+  if (!REFERENCE_EXTS.has(ext)) {
+    throw new Error('PNG, JPG, WEBP 이미지만 기준 이미지로 쓸 수 있습니다.')
+  }
+  if (data.length === 0 || data.length > MAX_REFERENCE_BYTES) {
+    throw new Error('기준 이미지는 30MB 이하여야 합니다.')
+  }
+  await fs.mkdir(referenceDir(), { recursive: true })
+  const name = `${randomUUID().replace(/-/g, '')}${ext === '.jpeg' ? '.jpg' : ext}`
+  await fs.writeFile(join(referenceDir(), name), data)
+  return name
 }
 
 function registerIpc(): void {
@@ -93,14 +125,40 @@ function registerIpc(): void {
     return result.canceled ? null : result.filePaths[0]
   })
 
-  ipcMain.handle('workflow:check', async (_e, path: unknown): Promise<WorkflowCheck> => {
+  ipcMain.handle('workflow:check', async (_e, path: unknown, kind: unknown): Promise<WorkflowCheck> => {
     if (typeof path !== 'string') return { ok: false, error: '파일 경로가 없습니다.' }
+    if (kind !== 'text' && kind !== 'reference') return { ok: false, error: '워크플로 종류가 올바르지 않습니다.' }
     try {
-      locateTextTargets(await loadWorkflowFile(path))
+      locateTargets(await loadWorkflowFile(path), kind as WorkflowKind)
       return { ok: true }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
+  })
+
+  ipcMain.handle('reference:pick', async () => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: '기준 이미지 선택',
+      filters: [{ name: '이미지', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+      properties: ['openFile']
+    })
+    if (result.canceled) return null
+    const path = result.filePaths[0]
+    return storeReference(await fs.readFile(path), path)
+  })
+
+  ipcMain.handle('reference:import', (_e, data: unknown, fileName: unknown) => {
+    if (!(data instanceof ArrayBuffer || ArrayBuffer.isView(data)) || typeof fileName !== 'string') {
+      throw new Error('이미지 데이터가 올바르지 않습니다.')
+    }
+    const buffer = data instanceof ArrayBuffer ? Buffer.from(data) : Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+    return storeReference(buffer, fileName)
+  })
+
+  ipcMain.handle('reference:fromResult', async (_e, fileName: unknown) => {
+    const source = typeof fileName === 'string' ? resolveImage(fileName) : null
+    if (!source) throw new Error('결과 이미지 이름이 올바르지 않습니다.')
+    return storeReference(await fs.readFile(source), source)
   })
 
   ipcMain.handle('comfy:status', async () => {
@@ -141,10 +199,12 @@ function registerIpc(): void {
 }
 
 function registerImageProtocol(): void {
-  // imagegen://image/<파일 이름> → 앱 데이터 폴더의 결과 이미지
+  // imagegen://image/<파일 이름> → 결과 이미지, imagegen://reference/<이름> → 기준 이미지
   protocol.handle(IMAGE_SCHEME, async (request) => {
     const url = new URL(request.url)
-    const file = url.host === 'image' ? resolveImage(decodeURIComponent(url.pathname.slice(1))) : null
+    const name = decodeURIComponent(url.pathname.slice(1))
+    const file =
+      url.host === 'image' ? resolveImage(name) : url.host === 'reference' ? resolveReference(name) : null
     if (!file) return new Response('Not found', { status: 404 })
     return net.fetch(pathToFileURL(file).toString())
   })

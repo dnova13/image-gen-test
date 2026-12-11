@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  injectReference,
   injectText,
+  locateTargets,
   locateTextTargets,
   parseWorkflow,
   WorkflowError,
@@ -28,7 +30,8 @@ describe('locateTextTargets', () => {
       sampler: '3',
       positive: '6',
       negative: '7',
-      latent: '5'
+      latent: '5',
+      image: null
     })
   })
 
@@ -79,7 +82,7 @@ describe('injectText', () => {
 
   it('steps와 cfg를 주지 않으면 워크플로 값을 유지한다', () => {
     const result = injectText(fixture('sdxl-text.json'), params)
-    expect(result['3'].inputs).toMatchObject({ steps: 25, cfg: 6 })
+    expect(result['3'].inputs).toMatchObject({ steps: 28, cfg: 6 })
   })
 
   it('KSamplerAdvanced는 noise_seed에 넣는다', () => {
@@ -100,5 +103,37 @@ describe('parseWorkflow', () => {
 
   it('JSON이 아니면 거부한다', () => {
     expect(() => parseWorkflow('{')).toThrow(WorkflowError)
+  })
+})
+
+describe('injectReference', () => {
+  const withImage = (): ApiWorkflow => {
+    const wf = fixture('sdxl-text.json')
+    wf['10'] = { class_type: 'LoadImage', inputs: { image: 'example.png' } }
+    return wf
+  }
+
+  it('LoadImage에 기준 이미지를 넣고 크기를 주면 크기도 넣는다', () => {
+    const result = injectReference(withImage(), { ...params, image: 'imagegen/ref.png' })
+    expect(result['10'].inputs.image).toBe('imagegen/ref.png')
+    expect(result['6'].inputs.text).toBe(params.prompt)
+    expect(result['5'].inputs).toMatchObject({ width: 832, height: 1216 })
+  })
+
+  it('크기 지정 노드가 없어도 된다 (기준 이미지 크기를 따르는 워크플로)', () => {
+    const wf = withImage()
+    wf['11'] = { class_type: 'VAEEncode', inputs: { pixels: ['10', 0], vae: ['4', 2] } }
+    wf['3'].inputs.latent_image = ['11', 0]
+    delete wf['5']
+    expect(locateTargets(wf, 'reference')).toMatchObject({ latent: null, image: '10' })
+    const result = injectReference(wf, { ...params, image: 'ref.png' })
+    expect(result['10'].inputs.image).toBe('ref.png')
+  })
+
+  it('LoadImage가 없거나 여러 개면 오류를 낸다', () => {
+    expect(() => locateTargets(fixture('sdxl-text.json'), 'reference')).toThrow(/LoadImage/)
+    const wf = withImage()
+    wf['12'] = { class_type: 'LoadImage', inputs: { image: 'b.png' } }
+    expect(() => locateTargets(wf, 'reference')).toThrow(/2개/)
   })
 })

@@ -92,6 +92,7 @@ export function SettingsPage({ api, settings, onSave }: Props) {
 
 function AddWorkflow({ api, onAdd }: { api: Api; onAdd: (entry: WorkflowEntry) => Promise<Settings> }) {
   const [name, setName] = useState('')
+  const [kind, setKind] = useState<WorkflowKind>('text')
   const [family, setFamily] = useState(FAMILIES[0])
   const [path, setPath] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -100,7 +101,7 @@ function AddWorkflow({ api, onAdd }: { api: Api; onAdd: (entry: WorkflowEntry) =
     setError(null)
     const picked = await api.pickWorkflowFile()
     if (!picked) return
-    const check = await api.checkWorkflow(picked)
+    const check = await api.checkWorkflow(picked, kind)
     if (!check.ok) {
       setPath(null)
       setError(check.error ?? '워크플로를 인식하지 못했습니다.')
@@ -113,7 +114,7 @@ function AddWorkflow({ api, onAdd }: { api: Api; onAdd: (entry: WorkflowEntry) =
   const add = async () => {
     if (!path || !name.trim()) return
     try {
-      await onAdd({ id: crypto.randomUUID(), name: name.trim(), kind: 'text', family, path })
+      await onAdd({ id: crypto.randomUUID(), name: name.trim(), kind, family, path })
       setName('')
       setPath(null)
     } catch (e) {
@@ -123,14 +124,29 @@ function AddWorkflow({ api, onAdd }: { api: Api; onAdd: (entry: WorkflowEntry) =
 
   return (
     <div className="add-workflow">
-      <h3>텍스트 생성 워크플로 추가</h3>
+      <h3>워크플로 추가</h3>
+      <label>
+        종류
+        <select
+          value={kind}
+          onChange={(e) => {
+            // 종류가 바뀌면 검사 기준이 달라지므로 파일을 다시 고르게 한다
+            setKind(e.target.value as WorkflowKind)
+            setPath(null)
+            setError(null)
+          }}
+        >
+          <option value="text">{KIND_LABEL.text}</option>
+          <option value="reference">{KIND_LABEL.reference}</option>
+        </select>
+      </label>
       <div className="row">
         <button onClick={() => void pick()}>파일 선택…</button>
         <span className="path">{path ?? '선택한 파일 없음'}</span>
       </div>
       <label>
         이름
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="예: Anima Turbo" />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="예: Qwen-Image-Edit" />
       </label>
       <label>
         모델 계열

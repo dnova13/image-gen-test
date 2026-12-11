@@ -25,8 +25,11 @@ export interface GenerateRequest {
   workflowId: string
   prompt: string
   negative: string
-  width: number
-  height: number
+  /** 텍스트 생성은 필수. 캐릭터 기준 생성에서 비우면 워크플로(기준 이미지) 크기를 따른다 */
+  width?: number
+  height?: number
+  /** 캐릭터 기준 생성의 기준 이미지 이름 (importReference가 돌려준 값) */
+  referenceImage?: string
   /** 비우면 랜덤. 실제로 쓴 값은 JobState.seed에 기록된다 */
   seed?: number
   steps?: number

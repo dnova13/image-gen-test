@@ -2,11 +2,12 @@
 import { randomUUID } from 'node:crypto'
 import type { GenerateRequest, JobState } from '../../../web/src/api/types'
 import type { HistoryResult, OutputImage } from './comfy/client'
-import { injectText, randomSeed, type ApiWorkflow } from './comfy/workflow'
+import { injectReference, injectText, randomSeed, type ApiWorkflow } from './comfy/workflow'
 
 /** 작업 처리에 필요한 ComfyUI 기능 (테스트에서 가짜로 바꿀 수 있게 분리) */
 export interface ComfyBackend {
   queuePrompt(workflow: ApiWorkflow): Promise<string>
+  uploadImage(data: Buffer, fileName: string): Promise<string>
   history(promptId: string): Promise<HistoryResult>
   viewImage(image: OutputImage): Promise<Buffer>
 }
@@ -15,6 +16,8 @@ export interface JobManagerDeps {
   backend: () => ComfyBackend
   /** 워크플로 ID로 워크플로를 읽는다. 없거나 형식이 틀리면 오류 */
   loadWorkflow: (workflowId: string) => Promise<ApiWorkflow>
+  /** 앱 데이터에 저장된 기준 이미지를 읽는다 */
+  readReference: (name: string) => Promise<Buffer>
   /** 결과 이미지를 저장하고 파일 이름을 돌려준다 */
   saveImage: (jobId: string, index: number, data: Buffer, source: OutputImage) => Promise<string>
   /** 작업 상태가 바뀔 때마다 호출된다 */
@@ -100,17 +103,32 @@ export class JobManager {
     this.update(job, { status: 'running' })
 
     const base = await this.deps.loadWorkflow(request.workflowId)
-    const workflow = injectText(base, {
+    const backend = this.deps.backend()
+    const common = {
       prompt: request.prompt,
       negative: request.negative,
-      width: request.width,
-      height: request.height,
       seed: job.state.seed,
       steps: request.steps,
       cfg: request.cfg
-    })
+    }
 
-    const backend = this.deps.backend()
+    let workflow: ApiWorkflow
+    if (request.referenceImage) {
+      const data = await this.deps.readReference(request.referenceImage)
+      const image = await backend.uploadImage(data, request.referenceImage)
+      workflow = injectReference(base, {
+        ...common,
+        image,
+        width: request.width,
+        height: request.height
+      })
+    } else {
+      if (request.width === undefined || request.height === undefined) {
+        throw new Error('텍스트 생성에는 크기가 필요합니다.')
+      }
+      workflow = injectText(base, { ...common, width: request.width, height: request.height })
+    }
+
     const promptId = await backend.queuePrompt(workflow)
     this.promptToJob.set(promptId, job.state.id)
     try {

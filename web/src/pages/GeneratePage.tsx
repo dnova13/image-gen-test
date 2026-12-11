@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import type { Api, JobState, Settings } from '../api'
 
 interface Props {
@@ -7,7 +7,13 @@ interface Props {
   onOpenSettings: () => void
 }
 
-const SIZE_PRESETS: { label: string; width: number; height: number }[] = [
+interface SizePreset {
+  label: string
+  width?: number
+  height?: number
+}
+
+const SIZE_PRESETS: SizePreset[] = [
   { label: '정사각 1024×1024', width: 1024, height: 1024 },
   { label: '세로 832×1216', width: 832, height: 1216 },
   { label: '가로 1216×832', width: 1216, height: 832 },
@@ -15,25 +21,39 @@ const SIZE_PRESETS: { label: string; width: number; height: number }[] = [
   { label: '가로 1152×896', width: 1152, height: 896 }
 ]
 
+/** 캐릭터 기준 생성에서만 쓰는 선택지: 크기를 넣지 않고 워크플로(기준 이미지)를 따른다 */
+const AUTO_SIZE: SizePreset = { label: '자동 (워크플로 설정을 따름)' }
+
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+
 export function GeneratePage({ api, settings, onOpenSettings }: Props) {
-  const textWorkflows = useMemo(
-    () => settings.workflows.filter((w) => w.kind === 'text'),
-    [settings.workflows]
+  const [reference, setReference] = useState<string | null>(null)
+  const kind = reference ? 'reference' : 'text'
+  // 기준 이미지가 있으면 캐릭터 기준 워크플로, 없으면 텍스트 생성 워크플로를 보여준다
+  const workflows = useMemo(
+    () => settings.workflows.filter((w) => w.kind === kind),
+    [settings.workflows, kind]
   )
-  const [workflowId, setWorkflowId] = useState(textWorkflows[0]?.id ?? '')
+  const sizes = kind === 'reference' ? [AUTO_SIZE, ...SIZE_PRESETS] : SIZE_PRESETS
+
+  const [workflowId, setWorkflowId] = useState(workflows[0]?.id ?? '')
   const [prompt, setPrompt] = useState('')
   const [negative, setNegative] = useState('')
   const [sizeIndex, setSizeIndex] = useState(0)
   const [job, setJob] = useState<JobState | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [dragging, setDragging] = useState(false)
   const currentJobId = useRef<string | null>(null)
 
   // 워크플로 목록이 바뀌면 선택값을 맞춘다
   useEffect(() => {
-    if (!textWorkflows.some((w) => w.id === workflowId)) {
-      setWorkflowId(textWorkflows[0]?.id ?? '')
+    if (!workflows.some((w) => w.id === workflowId)) {
+      setWorkflowId(workflows[0]?.id ?? '')
     }
-  }, [textWorkflows, workflowId])
+  }, [workflows, workflowId])
+
+  // 텍스트 생성과 캐릭터 기준 생성을 오가면 크기 선택을 처음 값으로 돌린다
+  useEffect(() => setSizeIndex(0), [kind])
 
   // 현재 작업의 상태 변경을 받는다
   useEffect(
@@ -46,16 +66,39 @@ export function GeneratePage({ api, settings, onOpenSettings }: Props) {
 
   const busy = job?.status === 'queued' || job?.status === 'running'
 
+  const run = async (action: () => Promise<string | null>) => {
+    setSubmitError(null)
+    try {
+      const name = await action()
+      if (name) setReference(name)
+    } catch (error) {
+      setSubmitError(cleanIpcError(error))
+    }
+  }
+
+  const onDrop = (event: DragEvent) => {
+    event.preventDefault()
+    setDragging(false)
+    const file = event.dataTransfer.files[0]
+    if (!file) return
+    if (!IMAGE_TYPES.has(file.type)) {
+      setSubmitError('PNG, JPG, WEBP 이미지만 기준 이미지로 쓸 수 있습니다.')
+      return
+    }
+    void run(async () => api.importReferenceImage(await file.arrayBuffer(), file.name))
+  }
+
   const generate = async () => {
     setSubmitError(null)
-    const size = SIZE_PRESETS[sizeIndex]
+    const size = sizes[sizeIndex] ?? sizes[0]
     try {
       const { jobId } = await api.generate({
         workflowId,
         prompt,
         negative,
         width: size.width,
-        height: size.height
+        height: size.height,
+        referenceImage: reference ?? undefined
       })
       currentJobId.current = jobId
       // 구독 전에 지나간 상태 변경이 있을 수 있어 현재 상태를 한 번 읽는다
@@ -65,35 +108,68 @@ export function GeneratePage({ api, settings, onOpenSettings }: Props) {
     }
   }
 
-  if (textWorkflows.length === 0) {
-    return (
-      <section className="empty">
-        <p>등록된 텍스트 생성 워크플로가 없습니다.</p>
-        <p className="muted">ComfyUI에서 "Export (API)"로 내보낸 워크플로 파일을 설정에서 등록하세요.</p>
-        <button className="primary" onClick={onOpenSettings}>
-          설정으로 이동
-        </button>
-      </section>
-    )
-  }
-
   return (
     <div className="generate">
       <section className="panel form">
-        <label>
-          모델 (워크플로)
-          <select value={workflowId} onChange={(e) => setWorkflowId(e.target.value)}>
-            {textWorkflows.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name} ({w.family})
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="field">
+          <span className="field-label">기준 이미지 (선택)</span>
+          {reference ? (
+            <div className="reference">
+              <img src={api.referenceUrl(reference)} alt="기준 이미지" />
+              <div className="reference-actions">
+                <button onClick={() => void run(() => api.pickReferenceImage())}>바꾸기</button>
+                <button onClick={() => setReference(null)}>빼기</button>
+              </div>
+            </div>
+          ) : (
+            <div
+              className={dragging ? 'dropzone dragging' : 'dropzone'}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setDragging(true)
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+            >
+              <p>캐릭터 이미지를 끌어다 놓거나</p>
+              <button onClick={() => void run(() => api.pickReferenceImage())}>파일 선택…</button>
+              <p className="muted">넣지 않으면 텍스트만으로 생성합니다.</p>
+            </div>
+          )}
+        </div>
+
+        {workflows.length === 0 ? (
+          <div className="notice">
+            <p>
+              등록된 {kind === 'reference' ? '캐릭터 기준 생성' : '텍스트 생성'} 워크플로가 없습니다.
+            </p>
+            <button onClick={onOpenSettings}>설정에서 등록하기</button>
+          </div>
+        ) : (
+          <label>
+            모델 (워크플로)
+            <select value={workflowId} onChange={(e) => setWorkflowId(e.target.value)}>
+              {workflows.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name} ({w.family})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <label>
-          프롬프트
-          <textarea rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="1girl, silver hair, smile, ..." />
+          {kind === 'reference' ? '요구사항 (표정, 포즈, 옷, 배경 등)' : '프롬프트'}
+          <textarea
+            rows={6}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            placeholder={
+              kind === 'reference'
+                ? '예: 같은 캐릭터가 바닷가에서 웃으며 손을 흔드는 모습'
+                : '1girl, silver hair, smile, ...'
+            }
+          />
         </label>
 
         <label>
@@ -104,7 +180,7 @@ export function GeneratePage({ api, settings, onOpenSettings }: Props) {
         <label>
           크기
           <select value={sizeIndex} onChange={(e) => setSizeIndex(Number(e.target.value))}>
-            {SIZE_PRESETS.map((s, i) => (
+            {sizes.map((s, i) => (
               <option key={s.label} value={i}>
                 {s.label}
               </option>
@@ -112,20 +188,36 @@ export function GeneratePage({ api, settings, onOpenSettings }: Props) {
           </select>
         </label>
 
-        <button className="primary" disabled={busy || !prompt.trim() || !workflowId} onClick={() => void generate()}>
+        <button
+          className="primary"
+          disabled={busy || !prompt.trim() || !workflowId}
+          onClick={() => void generate()}
+        >
           {busy ? '생성 중…' : '생성'}
         </button>
         {submitError && <p className="error-text">{submitError}</p>}
       </section>
 
       <section className="panel result">
-        <JobView api={api} job={job} />
+        <JobView
+          api={api}
+          job={job}
+          onUseAsReference={(name) => void run(() => api.useResultAsReference(name))}
+        />
       </section>
     </div>
   )
 }
 
-function JobView({ api, job }: { api: Api; job: JobState | null }) {
+function JobView({
+  api,
+  job,
+  onUseAsReference
+}: {
+  api: Api
+  job: JobState | null
+  onUseAsReference: (fileName: string) => void
+}) {
   if (!job) return <p className="muted">생성한 이미지가 여기에 표시됩니다.</p>
 
   if (job.status === 'queued') return <p className="muted">대기 중…</p>
@@ -138,6 +230,7 @@ function JobView({ api, job }: { api: Api; job: JobState | null }) {
         <div className="bar">
           <div className="fill" style={{ width: `${percent ?? 0}%` }} />
         </div>
+        {percent === null && <p className="muted">모델을 불러오는 중일 수 있습니다. 처음 실행은 오래 걸립니다.</p>}
       </div>
     )
   }
@@ -159,6 +252,7 @@ function JobView({ api, job }: { api: Api; job: JobState | null }) {
           <img src={api.imageUrl(name)} alt="생성 결과" />
           <figcaption>
             <button onClick={() => void api.downloadImage(name)}>다운로드</button>
+            <button onClick={() => onUseAsReference(name)}>기준 이미지로 쓰기</button>
           </figcaption>
         </figure>
       ))}

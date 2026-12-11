@@ -1,0 +1,12 @@
+{
+  "1": { "class_type": "CheckpointLoaderSimple", "inputs": { "ckpt_name": "animagine-xl-4.0.safetensors" }, "_meta": { "title": "Load Checkpoint" } },
+  "2": { "class_type": "IPAdapterUnifiedLoader", "inputs": { "model": ["1", 0], "preset": "PLUS (high strength)" }, "_meta": { "title": "IPAdapter Unified Loader" } },
+  "3": { "class_type": "LoadImage", "inputs": { "image": "example.png" }, "_meta": { "title": "Reference Image" } },
+  "4": { "class_type": "IPAdapterAdvanced", "inputs": { "model": ["2", 0], "ipadapter": ["2", 1], "image": ["3", 0], "weight": 0.8, "weight_type": "linear", "combine_embeds": "concat", "start_at": 0, "end_at": 1, "embeds_scaling": "V only" }, "_meta": { "title": "IPAdapter Advanced" } },
+  "5": { "class_type": "CLIPTextEncode", "inputs": { "clip": ["1", 1], "text": "" }, "_meta": { "title": "Positive" } },
+  "6": { "class_type": "CLIPTextEncode", "inputs": { "clip": ["1", 1], "text": "" }, "_meta": { "title": "Negative" } },
+  "7": { "class_type": "EmptyLatentImage", "inputs": { "width": 1024, "height": 1024, "batch_size": 1 }, "_meta": { "title": "Empty Latent Image" } },
+  "8": { "class_type": "KSampler", "inputs": { "model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0], "latent_image": ["7", 0], "seed": 1, "steps": 28, "cfg": 5, "sampler_name": "euler_ancestral", "scheduler": "normal", "denoise": 1 }, "_meta": { "title": "KSampler" } },
+  "9": { "class_type": "VAEDecode", "inputs": { "samples": ["8", 0], "vae": ["1", 2] }, "_meta": { "title": "VAE Decode" } },
+  "10": { "class_type": "SaveImage", "inputs": { "images": ["9", 0], "filename_prefix": "imagegen_ipadapter" }, "_meta": { "title": "Save Image" } }
+}

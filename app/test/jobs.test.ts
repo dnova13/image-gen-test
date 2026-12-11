@@ -18,8 +18,9 @@ const request = {
   height: 1024
 }
 
-function setup(historySequence: HistoryResult[], timeoutMs = 1000) {
+function setup(historySequence: HistoryResult[], timeoutMs = 1000, base: ApiWorkflow = workflow) {
   const sent: ApiWorkflow[] = []
+  const uploads: string[] = []
   const updates: JobState[] = []
   let call = 0
   const backend: ComfyBackend = {
@@ -27,18 +28,23 @@ function setup(historySequence: HistoryResult[], timeoutMs = 1000) {
       sent.push(wf)
       return 'p1'
     },
+    uploadImage: async (_data, fileName) => {
+      uploads.push(fileName)
+      return `imagegen/${fileName}`
+    },
     history: async () => historySequence[Math.min(call++, historySequence.length - 1)],
     viewImage: async () => Buffer.from('png')
   }
   const manager = new JobManager({
     backend: () => backend,
-    loadWorkflow: async () => workflow,
+    loadWorkflow: async () => base,
+    readReference: async () => Buffer.from('ref'),
     saveImage: async (jobId, index) => `${jobId}_${index}.png`,
     emit: (job) => updates.push(job),
     timeoutMs: () => timeoutMs,
     pollIntervalMs: 5
   })
-  return { manager, sent, updates }
+  return { manager, sent, updates, uploads }
 }
 
 async function waitFor(manager: JobManager, id: string): Promise<JobState> {
@@ -101,6 +107,23 @@ describe('JobManager', () => {
     manager.handleProgress('p1', 5, 20)
     await waitFor(manager, id)
     expect(updates.some((u) => u.progress?.value === 5 && u.progress.max === 20)).toBe(true)
+  })
+
+  it('기준 이미지를 올리고 LoadImage 노드에 넣는다', async () => {
+    const reference = structuredClone(workflow)
+    reference['10'] = { class_type: 'LoadImage', inputs: { image: 'example.png' } }
+    const { manager, sent, uploads } = setup(
+      [{ state: 'success', images: [{ filename: 'a.png', subfolder: '', type: 'output' }] }],
+      1000,
+      reference
+    )
+    const id = manager.submit({ ...request, width: undefined, height: undefined, referenceImage: 'abc.png' })
+    const job = await waitFor(manager, id)
+    expect(job.status).toBe('done')
+    expect(uploads).toEqual(['abc.png'])
+    expect(sent[0]['10'].inputs.image).toBe('imagegen/abc.png')
+    // 크기를 비우면 워크플로 값을 그대로 둔다
+    expect(sent[0]['5'].inputs).toMatchObject({ width: 1024, height: 1024 })
   })
 
   it('작업을 한 번에 하나씩 순서대로 처리한다', async () => {

@@ -3,7 +3,8 @@ import type {
   GenerateRequest,
   JobState,
   Settings,
-  WorkflowCheck
+  WorkflowCheck,
+  WorkflowKind
 } from './types'
 
 /**
@@ -15,8 +16,16 @@ export interface Api {
   saveSettings(settings: Settings): Promise<Settings>
   /** 워크플로 JSON 파일을 고르는 대화상자. 취소하면 null */
   pickWorkflowFile(): Promise<string | null>
-  /** 워크플로 파일이 주입 가능한 구조인지 검사 */
-  checkWorkflow(path: string): Promise<WorkflowCheck>
+  /** 워크플로 파일이 해당 종류로 주입 가능한 구조인지 검사 */
+  checkWorkflow(path: string, kind: WorkflowKind): Promise<WorkflowCheck>
+  /** 기준 이미지 파일을 고르는 대화상자. 앱 데이터로 복사한 뒤 이름을 돌려준다. 취소하면 null */
+  pickReferenceImage(): Promise<string | null>
+  /** 끌어다 놓거나 붙여 넣은 이미지를 기준 이미지로 저장하고 이름을 돌려준다 */
+  importReferenceImage(data: ArrayBuffer, fileName: string): Promise<string>
+  /** 생성 결과를 기준 이미지로 복사하고 이름을 돌려준다 */
+  useResultAsReference(fileName: string): Promise<string>
+  /** 기준 이미지를 화면에 표시할 URL */
+  referenceUrl(name: string): string
   getStatus(): Promise<ComfyStatus>
   generate(request: GenerateRequest): Promise<{ jobId: string }>
   getJob(jobId: string): Promise<JobState | null>

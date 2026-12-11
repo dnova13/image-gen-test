@@ -19,11 +19,26 @@ export class WorkflowError extends Error {
   }
 }
 
+export type WorkflowKind = 'text' | 'reference'
+
 export interface TextParams {
   prompt: string
   negative: string
   width: number
   height: number
+  seed: number
+  steps?: number
+  cfg?: number
+}
+
+export interface ReferenceParams {
+  prompt: string
+  negative: string
+  /** ComfyUI에 업로드한 기준 이미지 이름 (LoadImage의 image 값) */
+  image: string
+  /** 비우면 워크플로 값(또는 기준 이미지 크기)을 그대로 쓴다 */
+  width?: number
+  height?: number
   seed: number
   steps?: number
   cfg?: number
@@ -125,16 +140,21 @@ const hasText = (node: ApiNode): boolean => textKeyOf(node) !== null
 const hasSize = (node: ApiNode): boolean =>
   typeof node.inputs.width === 'number' && typeof node.inputs.height === 'number'
 
-/** 텍스트 생성 워크플로의 주입 대상 노드 ID */
-export interface TextTargets {
+/** 주입 대상 노드 ID */
+export interface Targets {
   sampler: string
   positive: string
   negative: string
-  latent: string
+  /** 크기 지정 노드. 캐릭터 기준 워크플로는 기준 이미지 크기를 따르면 없을 수 있다 */
+  latent: string | null
+  /** 기준 이미지 노드 (캐릭터 기준 워크플로만) */
+  image: string | null
 }
 
-/** 주입 대상을 찾는다. 구조를 인식하지 못하면 추측하지 않고 오류를 낸다 */
-export function locateTextTargets(workflow: ApiWorkflow): TextTargets {
+/** 텍스트 생성 워크플로의 주입 대상 */
+export type TextTargets = Targets & { latent: string }
+
+function locateCommon(workflow: ApiWorkflow): Omit<Targets, 'image'> {
   const [samplerId, sampler] = findSampler(workflow)
 
   const positive = findUpstream(workflow, sampler.inputs.positive, hasText)
@@ -149,33 +169,76 @@ export function locateTextTargets(workflow: ApiWorkflow): TextTargets {
     throw new WorkflowError('positive와 negative가 같은 텍스트 노드를 가리킵니다.')
   }
   const latent = findUpstream(workflow, sampler.inputs.latent_image, hasSize)
-  if (!latent) {
-    throw new WorkflowError('KSampler의 latent_image에 연결된 크기 지정 노드를 찾을 수 없습니다.')
-  }
   return { sampler: samplerId, positive, negative, latent }
 }
 
-/** 텍스트 생성 값을 넣은 새 워크플로를 돌려준다. 원본은 바꾸지 않는다 */
-export function injectText(workflow: ApiWorkflow, params: TextParams): ApiWorkflow {
-  const result = structuredClone(workflow)
-  const targets = locateTextTargets(result)
+/** 기준 이미지를 넣을 LoadImage 노드. 정확히 하나여야 한다 */
+export function findImageInput(workflow: ApiWorkflow): string {
+  const nodes = Object.entries(workflow).filter(([, node]) => node.class_type === 'LoadImage')
+  if (nodes.length === 0) {
+    throw new WorkflowError('기준 이미지를 넣을 LoadImage 노드를 찾을 수 없습니다.')
+  }
+  if (nodes.length > 1) {
+    throw new WorkflowError(
+      `LoadImage 노드가 ${nodes.length}개 있습니다. 기준 이미지가 하나인 워크플로만 지원합니다.`
+    )
+  }
+  return nodes[0][0]
+}
 
-  const positive = result[targets.positive]
+/** 주입 대상을 찾는다. 구조를 인식하지 못하면 추측하지 않고 오류를 낸다 */
+export function locateTargets(workflow: ApiWorkflow, kind: WorkflowKind): Targets {
+  const common = locateCommon(workflow)
+  if (kind === 'text') {
+    if (!common.latent) {
+      throw new WorkflowError('KSampler의 latent_image에 연결된 크기 지정 노드를 찾을 수 없습니다.')
+    }
+    return { ...common, image: null }
+  }
+  return { ...common, image: findImageInput(workflow) }
+}
+
+export function locateTextTargets(workflow: ApiWorkflow): TextTargets {
+  return locateTargets(workflow, 'text') as TextTargets
+}
+
+function applyCommon(
+  workflow: ApiWorkflow,
+  targets: Targets,
+  params: { prompt: string; negative: string; seed: number; steps?: number; cfg?: number; width?: number; height?: number }
+): void {
+  const positive = workflow[targets.positive]
   positive.inputs[textKeyOf(positive)!] = params.prompt
-  const negative = result[targets.negative]
+  const negative = workflow[targets.negative]
   negative.inputs[textKeyOf(negative)!] = params.negative
 
-  const latent = result[targets.latent]
-  latent.inputs.width = params.width
-  latent.inputs.height = params.height
+  if (targets.latent && params.width !== undefined && params.height !== undefined) {
+    const latent = workflow[targets.latent]
+    latent.inputs.width = params.width
+    latent.inputs.height = params.height
+  }
 
-  const sampler = result[targets.sampler]
+  const sampler = workflow[targets.sampler]
   // KSamplerAdvanced는 seed 대신 noise_seed를 쓴다
   const seedKey = 'noise_seed' in sampler.inputs ? 'noise_seed' : 'seed'
   sampler.inputs[seedKey] = params.seed
   if (params.steps !== undefined) sampler.inputs.steps = params.steps
   if (params.cfg !== undefined) sampler.inputs.cfg = params.cfg
+}
 
+/** 텍스트 생성 값을 넣은 새 워크플로를 돌려준다. 원본은 바꾸지 않는다 */
+export function injectText(workflow: ApiWorkflow, params: TextParams): ApiWorkflow {
+  const result = structuredClone(workflow)
+  applyCommon(result, locateTargets(result, 'text'), params)
+  return result
+}
+
+/** 캐릭터 기준 생성 값을 넣은 새 워크플로를 돌려준다. 원본은 바꾸지 않는다 */
+export function injectReference(workflow: ApiWorkflow, params: ReferenceParams): ApiWorkflow {
+  const result = structuredClone(workflow)
+  const targets = locateTargets(result, 'reference')
+  applyCommon(result, targets, params)
+  result[targets.image!].inputs.image = params.image
   return result
 }
 

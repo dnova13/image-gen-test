@@ -19,9 +19,28 @@ describe('validateGenerateRequest', () => {
     expect(validateGenerateRequest(base, settings)).toMatchObject({ prompt: 'cat', width: 1024 })
   })
 
-  it('없는 워크플로와 캐릭터 기준 워크플로를 거부한다', () => {
+  it('없는 워크플로를 거부한다', () => {
     expect(() => validateGenerateRequest({ ...base, workflowId: 'x' }, settings)).toThrow()
-    expect(() => validateGenerateRequest({ ...base, workflowId: 'r' }, settings)).toThrow(/아직/)
+  })
+
+  it('캐릭터 기준 워크플로는 기준 이미지가 필요하고 크기는 비울 수 있다', () => {
+    const ref = { workflowId: 'r', prompt: 'smile', negative: '' }
+    expect(() => validateGenerateRequest(ref, settings)).toThrow(/기준 이미지/)
+    expect(validateGenerateRequest({ ...ref, referenceImage: 'abc123.png' }, settings)).toMatchObject({
+      referenceImage: 'abc123.png',
+      width: undefined,
+      height: undefined
+    })
+  })
+
+  it('기준 이미지 이름에 경로가 들어 있으면 거부한다', () => {
+    const ref = { workflowId: 'r', prompt: 'smile', negative: '' }
+    expect(() => validateGenerateRequest({ ...ref, referenceImage: '../settings.json' }, settings)).toThrow()
+    expect(() => validateGenerateRequest({ ...ref, referenceImage: 'a/b.png' }, settings)).toThrow()
+  })
+
+  it('텍스트 워크플로에 기준 이미지를 넣으면 거부한다', () => {
+    expect(() => validateGenerateRequest({ ...base, referenceImage: 'abc.png' }, settings)).toThrow()
   })
 
   it('빈 프롬프트와 잘못된 크기를 거부한다', () => {

@@ -79,6 +79,22 @@ export class ComfyClient {
     return body.prompt_id
   }
 
+  /**
+   * 기준 이미지를 ComfyUI의 input 폴더에 올린다.
+   * 돌려주는 값은 LoadImage 노드의 image 입력에 그대로 넣는다.
+   */
+  async uploadImage(data: Buffer, fileName: string): Promise<string> {
+    const form = new FormData()
+    form.append('image', new Blob([new Uint8Array(data)]), fileName)
+    form.append('subfolder', 'imagegen')
+    form.append('overwrite', 'true')
+    const res = await this.request('/upload/image', { method: 'POST', body: form })
+    if (!res.ok) throw new ComfyError(`기준 이미지 업로드 실패: HTTP ${res.status}`)
+    const body = (await res.json()) as { name?: string; subfolder?: string }
+    if (!body.name) throw new ComfyError('업로드 응답에 파일 이름이 없습니다.')
+    return body.subfolder ? `${body.subfolder}/${body.name}` : body.name
+  }
+
   /** 실행 기록에서 완료 여부와 결과 이미지를 확인한다 */
   async history(promptId: string): Promise<HistoryResult> {
     const res = await this.request(`/history/${encodeURIComponent(promptId)}`)

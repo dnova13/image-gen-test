@@ -283,3 +283,68 @@ button.primary {
   align-items: center;
   margin-bottom: 14px;
 }
+
+.field {
+  margin-bottom: 14px;
+}
+
+.field-label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.dropzone {
+  border: 2px dashed var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  text-align: center;
+  font-size: 14px;
+}
+
+.dropzone p {
+  margin: 4px 0 8px;
+}
+
+.dropzone.dragging {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+
+.reference {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.reference img {
+  width: 120px;
+  max-height: 160px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.reference-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.notice {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 14px;
+  font-size: 14px;
+}
+
+.notice p {
+  margin: 0 0 8px;
+}
+
+.images figcaption {
+  display: flex;
+  gap: 8px;
+}

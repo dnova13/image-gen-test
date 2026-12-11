@@ -20,14 +20,20 @@ function size(value: unknown, name: string): number {
   return value
 }
 
+/** 기준 이미지 이름은 앱이 만든 이름만 받는다 (경로 문자 금지) */
+export const REFERENCE_NAME = /^[A-Za-z0-9_-]+\.(png|jpe?g|webp)$/i
+
+function referenceName(value: unknown): string {
+  if (typeof value !== 'string' || !value) throw new Error('기준 이미지를 넣으세요.')
+  if (!REFERENCE_NAME.test(value)) throw new Error('기준 이미지 이름이 올바르지 않습니다.')
+  return value
+}
+
 export function validateGenerateRequest(input: unknown, settings: Settings): GenerateRequest {
   const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
 
   const workflow = settings.workflows.find((w) => w.id === raw.workflowId)
   if (!workflow) throw new Error('워크플로를 선택하세요.')
-  if (workflow.kind !== 'text') {
-    throw new Error('캐릭터 기준 생성 워크플로는 아직 지원하지 않습니다.')
-  }
 
   const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : ''
   if (!prompt) throw new Error('프롬프트를 입력하세요.')
@@ -36,12 +42,32 @@ export function validateGenerateRequest(input: unknown, settings: Settings): Gen
   if (negative.length > MAX_PROMPT) throw new Error('네거티브 프롬프트가 너무 깁니다.')
 
   const seed = optionalNumber(raw.seed, 0, Number.MAX_SAFE_INTEGER, 'seed')
+
+  let referenceImage: string | undefined
+  let width: number | undefined
+  let height: number | undefined
+  if (workflow.kind === 'reference') {
+    referenceImage = referenceName(raw.referenceImage)
+    // 크기를 비우면 워크플로(기준 이미지) 크기를 따른다
+    if (raw.width != null || raw.height != null) {
+      width = size(raw.width, '가로')
+      height = size(raw.height, '세로')
+    }
+  } else {
+    if (raw.referenceImage) {
+      throw new Error('텍스트 생성 워크플로에는 기준 이미지를 넣을 수 없습니다.')
+    }
+    width = size(raw.width, '가로')
+    height = size(raw.height, '세로')
+  }
+
   return {
     workflowId: workflow.id,
     prompt,
     negative,
-    width: size(raw.width, '가로'),
-    height: size(raw.height, '세로'),
+    width,
+    height,
+    referenceImage,
     seed: seed === undefined ? undefined : Math.floor(seed),
     steps: optionalNumber(raw.steps, 1, 200, 'steps'),
     cfg: optionalNumber(raw.cfg, 0, 30, 'CFG')
